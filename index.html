@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IADC Scanner</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; background: #f2f4f7; color: #14233b; max-width: 440px; margin: auto; padding: 16px; text-align: center; }
+    input, button { width: 100%; box-sizing: border-box; padding: 14px; margin: 6px 0; font-size: 16px; border-radius: 8px; border: 1px solid #b8c0cc; }
+    .modes { display: flex; gap: 8px; }
+    .modes button { background: #fff; color: #14233b; }
+    .modes button.active { background: #14233b; color: #fff; }
+    #start { background: #146c43; color: #fff; border: 0; }
+    #result { font-size: 22px; font-weight: bold; padding: 20px; border-radius: 10px; background: #fff; white-space: pre-line; }
+    #result.ok { background: #146c43; color: #fff; }
+    #result.bad { background: #b02a37; color: #fff; }
+  </style>
+</head>
+<body>
+  <h2>IADC Event Scanner</h2>
+  <input type="password" id="pin" placeholder="Staff PIN">
+  <div class="modes">
+    <button id="attendance" class="active">Attendance</button>
+    <button id="lunch">Lunch</button>
+  </div>
+  <button id="start">Start camera</button>
+  <div id="reader"></div>
+  <div id="result">Waiting for QR code</div>
+
+<script>
+  // حط هنا لينك الـ Web App اللي آخره /exec
+  const API = 'PUT_YOUR_EXEC_URL_HERE';
+
+  const $ = id => document.getElementById(id);
+  let action = 'attendance', busy = false, last = '';
+
+  ['attendance', 'lunch'].forEach(mode => {
+    $(mode).onclick = () => {
+      action = mode;
+      $('attendance').classList.toggle('active', mode === 'attendance');
+      $('lunch').classList.toggle('active', mode === 'lunch');
+    };
+  });
+
+  function show(message, state) {
+    $('result').textContent = message;
+    $('result').className = state || '';
+  }
+
+  $('start').onclick = () => {
+    if (!API.endsWith('/exec')) return show('Set the /exec link in index.html', 'bad');
+    if (!$('pin').value.trim()) return show('Enter the staff PIN first', 'bad');
+    $('start').hidden = true;
+    new Html5Qrcode('reader')
+      .start({ facingMode: 'environment' }, { fps: 10, qrbox: 230 }, onScan)
+      .catch(err => {
+        show('Camera error: ' + err, 'bad');
+        $('start').hidden = false;
+      });
+  };
+
+  function onScan(text) {
+    let id = text.trim();
+    try { id = new URL(text).searchParams.get('id') || id; } catch (e) {}
+
+    const key = id + '|' + action;
+    if (busy || key === last) return;
+    busy = true;
+    show('Processing...');
+
+    const cb = 'cb' + Date.now();
+    const script = document.createElement('script');
+    const timer = setTimeout(() => done('No response, scan again', 'bad'), 15000);
+
+    function done(message, state, remember) {
+      clearTimeout(timer);
+      window[cb] = () => {};
+      script.remove();
+      show(message, state);
+      if (remember) last = key;
+      if (navigator.vibrate) navigator.vibrate(state === 'ok' ? 100 : [100, 80, 100]);
+      setTimeout(() => busy = false, 1500);
+    }
+
+    window[cb] = data => {
+      const ok = /successfully/.test(data.message);
+      done((data.name ? data.name + '\n' : '') + data.message,
+        ok ? 'ok' : 'bad', data.message !== 'Wrong staff PIN!');
+    };
+    script.onerror = () => done('Connection error, scan again', 'bad');
+    script.src = API + '?' + new URLSearchParams({
+      mode: 'api', callback: cb, id: id, action: action, pin: $('pin').value.trim()
+    });
+    document.body.appendChild(script);
+  }
+</script>
+</body>
+</html>
